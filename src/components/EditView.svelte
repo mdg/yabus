@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { onMount } from 'svelte';
 	import { goto } from '$app/navigation';
 	import { LngLatBounds, type Map, type MapLayerMouseEvent, type MapLayerTouchEvent } from 'maplibre-gl';
 	import ArrowUUpLeftIcon from 'phosphor-svelte/lib/ArrowUUpLeftIcon';
@@ -16,12 +17,14 @@
 		insertWaypointOnRoute,
 		mergeGeometry,
 		moveWaypoint,
+		patchGeometry,
 		straightGeometry
 	} from '#lib/geo/edit.ts';
 	import { newRoute } from '#lib/geo/factory.ts';
 	import { createWaypointHistory } from '#lib/geo/history.ts';
 	import { isClosed } from '#lib/geo/loop.ts';
 	import { applyMetadata, type MetadataPatch } from '#lib/geo/meta.ts';
+	import { followsRoads } from '#lib/geo/route.ts';
 	import { validateRouteNumber } from '#lib/geo/numbering.ts';
 	import type { Position, RouteCollection, RouteKind, WaypointRef } from '#lib/geo/types.ts';
 	import { username } from '#lib/identity.ts';
@@ -31,7 +34,7 @@
 		setRouteData,
 		WAYPOINT_LAYER
 	} from '#lib/map/routeLayers.ts';
-	import { getRouter } from '#lib/routing/index.ts';
+	import { getRouter, RoutingError } from '#lib/routing/index.ts';
 	import { getLocalRoutes } from '#lib/store/localRoutes.ts';
 	import { takenRouteNumbers } from '#lib/store/takenNumbers.ts';
 	import { getReplicator } from '#lib/sync/index.ts';
@@ -81,8 +84,11 @@
 
 	function persist(r: RouteCollection) {
 		try {
-			store.save(r); // localStorage first: it is the source of truth
-			replicator.schedule(r); // then copy it to the server shortly after the last change
+			// While the router works, `r` still has the line of the old waypoints. Save one that
+			// matches the new ones, in case the page closes before the router is done.
+			const saved = rebuild ? mergeGeometry(r, patchGeometry(settled, r)) : r;
+			store.save(saved, rebuild !== null); // localStorage first: it is the source of truth
+			replicator.schedule(saved); // then copy it to the server shortly after the last change
 			message = null;
 		} catch (e) {
 			message = e instanceof Error ? e.message : 'Could not save the route.';
@@ -91,31 +97,61 @@
 
 	let latest = 0;
 	let inflight: Promise<void> = Promise.resolve();
+	let rebuild: AbortController | null = null; // the line rebuild in progress, if any
+	// The last route whose line matched its waypoints.
+	// svelte-ignore state_referenced_locally
+	let settled = route;
+
+	/** Drops the line rebuild in progress. Returns whether there was one. */
+	function cancelRebuild(): boolean {
+		latest++;
+		const running = rebuild !== null;
+		rebuild?.abort();
+		rebuild = null;
+		return running;
+	}
 
 	/** Applies a change: shows it and saves it now, then rebuilds the line if asked. */
 	function update(next: RouteCollection, rebuildLine: boolean) {
 		route = next;
-		persist(next);
-		if (!rebuildLine) return;
+		if (!rebuildLine) {
+			persist(next);
+			return;
+		}
 
-		const seq = ++latest;
+		cancelRebuild();
+		if (!followsRoads(next)) {
+			settled = route = straightGeometry(next);
+			persist(route);
+			return;
+		}
+		const seq = latest;
+		const controller = (rebuild = new AbortController());
+		persist(next);
 		inflight = (async () => {
 			let derived: RouteCollection;
-			let routingFailed = false;
+			let problem: string | null = null;
 			try {
-				derived = await deriveGeometry(next, router);
-			} catch {
-				derived = straightGeometry(next);
-				routingFailed = true;
+				derived = await deriveGeometry(next, router, controller.signal);
+			} catch (e) {
+				derived = patchGeometry(settled, next);
+				problem = e instanceof RoutingError ? e.message : 'Routing failed.';
 			}
 			if (seq !== latest) return; // a newer waypoint change replaced this one
+			rebuild = null;
 
 			// Apply only the line, so edits made while this ran (a new name, say) are kept.
 			route = mergeGeometry(route, derived);
+			settled = route;
 			persist(route);
-			if (routingFailed) message = 'Routing failed, so straight lines are shown.';
+			if (problem) message = `${problem} Straight lines are shown where the road is not known.`;
 		})();
 	}
+
+	// Finish the line if the page closed last time before the router was done.
+	onMount(() => {
+		if (store.isLinePending(routeNumber)) update(route, true);
+	});
 
 	// Undo/redo steps for this editing session. They are not saved.
 	const history = createWaypointHistory();
@@ -202,6 +238,9 @@
 		update(applyMetadata(route, patch), true);
 	}
 
+	const setFollowRoads = (followRoads: boolean) =>
+		update(applyMetadata(route, { followRoads }), true);
+
 	async function rename(candidate: string) {
 		const current = meta.number;
 		numberError = null;
@@ -216,21 +255,23 @@
 		}
 
 		await inflight; // let a pending line rebuild land under the old number first
-		const next = applyMetadata(route, { number: candidate });
+		let next = applyMetadata(route, { number: candidate });
+		if (rebuild) next = mergeGeometry(next, patchGeometry(settled, next));
 		try {
-			store.save(next);
+			store.save(next, rebuild !== null); // a line still in progress is finished on reopening
 		} catch (e) {
 			numberError = e instanceof Error ? e.message : 'Could not save the route.';
 			return;
 		}
 		store.remove(current);
 		void replicator.rename(current, next); // server: save the new number, then drop the old
-		latest++; // drop anything still in flight for the old number
+		cancelRebuild(); // drop anything still in flight for the old number
 		await goto(`/u/${username}/${candidate}/edit`, { replaceState: true });
 	}
 
-	// Dragging a waypoint. While dragging, the markers and a straight-line preview follow the
-	// pointer. Nothing is saved or routed until the pointer is released.
+	// Dragging a waypoint. While dragging, the marker follows the pointer with straight lines
+	// to its neighbours; the rest of the line stays on its roads. Nothing is saved or routed until
+	// the pointer is released.
 	interface Drag {
 		path: number;
 		id: string;
@@ -238,6 +279,7 @@
 		moved: boolean;
 		wasSelected: boolean; // before the press, so a plain click unselects it
 		touch: boolean;
+		interrupted: boolean; // the drag stopped a line rebuild, which must still happen
 		origin: { x: number; y: number };
 	}
 	let drag: Drag | null = null;
@@ -256,7 +298,8 @@
 				if (Math.hypot(e.point.x - drag.origin.x, e.point.y - drag.origin.y) < 4) return;
 				drag.moved = true;
 			}
-			route = straightGeometry(
+			route = patchGeometry(
+				settled,
 				moveWaypoint(drag.start, drag.path, drag.id, [e.lngLat.lng, e.lngLat.lat])
 			);
 		};
@@ -279,8 +322,12 @@
 			finish();
 			// After a tap, browsers also send a mouse press. It must not count as a second tap.
 			if (d.touch) ignoreMouseUntil = performance.now() + 300;
-			if (d.moved) editWaypoints(route, d.start); // save, and rebuild the line with the router
-			else if (d.wasSelected) selected = null;
+			if (d.moved) {
+				editWaypoints(route, d.start); // save, and rebuild the line with the router
+				return;
+			}
+			if (d.wasSelected) selected = null;
+			if (d.interrupted) update(route, true);
 		}
 
 		function onKey(e: KeyboardEvent) {
@@ -289,13 +336,14 @@
 			drag = null;
 			finish();
 			route = d.start; // cancel: put everything back
+			if (d.interrupted) update(route, true);
 		}
 
 		const begin = (e: MapLayerMouseEvent | MapLayerTouchEvent, touch: boolean) => {
 			const feature = e.features?.[0];
 			if (!feature) return;
 			e.preventDefault(); // stops the map from panning
-			latest++; // a line rebuild still in flight must not fight the drag
+			const interrupted = cancelRebuild(); // it must not fight the drag
 			const wasSelected = select(
 				Number(feature.properties.path),
 				String(feature.properties.id)
@@ -307,6 +355,7 @@
 				moved: false,
 				wasSelected,
 				touch,
+				interrupted,
 				origin: { x: e.point.x, y: e.point.y }
 			};
 			canvas.style.cursor = 'grabbing';
@@ -401,6 +450,7 @@
 			onname={setName}
 			oncolor={setColor}
 			onkind={setKind}
+			onfollowroads={setFollowRoads}
 			onrename={rename}
 		/>
 		<div class="waypoints">

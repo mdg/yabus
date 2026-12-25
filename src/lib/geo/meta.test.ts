@@ -3,7 +3,7 @@ import { appendWaypoint, deriveGeometry, mergeGeometry } from './edit.ts';
 import { newRoute } from './factory.ts';
 import { closeLoop, isClosed, openLoop } from './loop.ts';
 import { applyMetadata } from './meta.ts';
-import { parseRoute } from './route.ts';
+import { followsRoads, parseRoute } from './route.ts';
 import { StraightLineRouter } from '#lib/routing/router.ts';
 import type { RouteCollection } from './types.ts';
 
@@ -24,6 +24,15 @@ describe('applyMetadata', () => {
 			expect(f.properties.color).toBe('#112233');
 			expect(f.properties.number).toBe('9');
 		}
+	});
+
+	test('changes whether every path follows roads', () => {
+		const base = newRoute('1');
+		expect(followsRoads(base)).toBe(true);
+		const two = { ...base, features: [base.features[0], { ...base.features[0], id: 'x' }] };
+		const straight = applyMetadata(two, { followRoads: false });
+		expect(straight.features.map((f) => f.properties.followRoads)).toEqual([false, false]);
+		expect(followsRoads(applyMetadata(straight, { followRoads: true }))).toBe(true);
 	});
 
 	test('does not mutate the original', () => {

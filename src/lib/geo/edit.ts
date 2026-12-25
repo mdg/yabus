@@ -46,12 +46,13 @@ function withCoordinates(f: PathFeature, coordinates: Position[]): PathFeature {
 /** Rebuilds every path's line from its waypoints using the router. Needs 2+ waypoints per path. */
 export async function deriveGeometry(
 	route: RouteCollection,
-	router: Router
+	router: Router,
+	signal?: AbortSignal
 ): Promise<RouteCollection> {
 	const features = await Promise.all(
 		route.features.map(async (f) => {
 			const waypoints = waypointPositions(f);
-			return withCoordinates(f, waypoints.length >= 2 ? await router.route(waypoints) : []);
+			return withCoordinates(f, waypoints.length >= 2 ? await router.route(waypoints, signal) : []);
 		})
 	);
 	return { ...route, features };
@@ -198,6 +199,48 @@ function waypointLineIndexes(feature: PathFeature): number[] {
 		from = bestIndex;
 	});
 	return out;
+}
+
+/**
+ * Rebuilds the lines without the router, from what is already known. Sections between two
+ * waypoints that `previous` also had next to each other keep their line; the others become
+ * straight. Used while dragging and when routing fails, so that neither throws away the roads
+ * of the rest of the route.
+ *
+ * `previous` must have lines that match its waypoints.
+ */
+export function patchGeometry(previous: RouteCollection, next: RouteCollection): RouteCollection {
+	const key = (a: Position, b: Position) => `${a};${b}`;
+	return {
+		...next,
+		features: next.features.map((f) => {
+			const waypoints = waypointPositions(f);
+			if (waypoints.length < 2) return withCoordinates(f, []);
+
+			const known = new Map<string, Position[]>();
+			const old = previous.features.find((p) => p.id === f.id);
+			if (old && old.geometry.coordinates.length >= 2) {
+				const from = waypointPositions(old);
+				const at = waypointLineIndexes(old);
+				for (let i = 1; i < from.length; i++) {
+					known.set(
+						key(from[i - 1], from[i]),
+						old.geometry.coordinates.slice(at[i - 1], at[i] + 1)
+					);
+				}
+			}
+
+			const line: Position[] = [];
+			for (let i = 1; i < waypoints.length; i++) {
+				const [a, b] = [waypoints[i - 1], waypoints[i]];
+				for (const p of known.get(key(a, b)) ?? [a, b]) {
+					const end = line[line.length - 1];
+					if (!end || end[0] !== p[0] || end[1] !== p[1]) line.push(p);
+				}
+			}
+			return withCoordinates(f, line);
+		})
+	};
 }
 
 /**

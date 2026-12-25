@@ -1,8 +1,9 @@
-import { StraightLineRouter, type Router } from './router.ts';
+import type { Router } from './router.ts';
+import { ValhallaRouter } from './valhalla.ts';
 
-export type { Router } from './router.ts';
+export { RoutingError, type Router } from './router.ts';
 
-/** The router the app uses. Straight lines for now; Valhalla replaces this in its milestone. */
+/** The router the app uses: bus routes along real roads, from Valhalla. */
 export function getRouter(): Router {
-	return new StraightLineRouter();
+	return new ValhallaRouter();
 }

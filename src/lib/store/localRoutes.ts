@@ -3,6 +3,7 @@ import type { RouteCollection } from '#lib/geo/types.ts';
 import { username as hardcodedUsername } from '#lib/identity.ts';
 
 const KEY_PREFIX = 'yabus:route:v1:';
+const LINE_PENDING_PREFIX = 'yabus:line-pending:v1:';
 
 type StorageLike = Pick<Storage, 'getItem' | 'setItem' | 'removeItem' | 'key' | 'length'>;
 
@@ -21,6 +22,7 @@ export function createLocalRoutes(
 ) {
 	const prefix = `${KEY_PREFIX}${username}:`;
 	const key = (routeNumber: string) => `${prefix}${routeNumber}`;
+	const pendingKey = (routeNumber: string) => `${LINE_PENDING_PREFIX}${username}:${routeNumber}`;
 
 	return {
 		/** Route numbers, in natural order (2 before 10). */
@@ -64,20 +66,36 @@ export function createLocalRoutes(
 			return this.get(routeNumber) !== null;
 		},
 
-		/** Validates and stores a route under its own number. Throws if invalid or not storable. */
-		save(route: RouteCollection): void {
+		/**
+		 * Validates and stores a route under its own number. Throws if invalid or not storable.
+		 * `linePending` records that the router has not finished the line for these waypoints, so
+		 * that it can be rebuilt if the page closes first.
+		 */
+		save(route: RouteCollection, linePending = false): void {
 			const parsed = parseRoute(route);
 			if (!parsed.ok) throw new Error(`invalid route: ${parsed.errors.join('; ')}`);
 			const number = parsed.route.features[0].properties.number;
 			try {
+				if (linePending) storage.setItem(pendingKey(number), '1');
 				storage.setItem(key(number), JSON.stringify(parsed.route));
+				if (!linePending) storage.removeItem(pendingKey(number));
 			} catch (e) {
 				throw new Error(`could not save route ${number} to localStorage`, { cause: e });
 			}
 		},
 
+		/** Whether the route was last saved before its line was finished. */
+		isLinePending(routeNumber: string): boolean {
+			try {
+				return storage.getItem(pendingKey(routeNumber)) !== null;
+			} catch {
+				return false;
+			}
+		},
+
 		remove(routeNumber: string): void {
 			try {
+				storage.removeItem(pendingKey(routeNumber));
 				storage.removeItem(key(routeNumber));
 			} catch {
 				// nothing to do

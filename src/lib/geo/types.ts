@@ -16,6 +16,11 @@ export interface PathProperties {
 	number: string;
 	name: string;
 	color: string;
+	/**
+	 * Whether the line follows roads (the default when missing) or runs straight from waypoint to
+	 * waypoint, for a rail line, say. Read it with `followsRoads`.
+	 */
+	followRoads?: boolean;
 	waypoints: Waypoint[];
 }
 

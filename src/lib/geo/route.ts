@@ -14,7 +14,7 @@ function isRecord(v: unknown): v is Record<string, unknown> {
 	return typeof v === 'object' && v !== null && !Array.isArray(v);
 }
 
-function isPosition(v: unknown): v is Position {
+export function isPosition(v: unknown): v is Position {
 	return (
 		Array.isArray(v) &&
 		v.length === 2 &&
@@ -92,6 +92,10 @@ export function parseRoute(data: unknown, expectedNumber?: string): ParseResult 
 			errors.push(`${at}: color must look like #rrggbb`);
 			return;
 		}
+		if (p.followRoads !== undefined && typeof p.followRoads !== 'boolean') {
+			errors.push(`${at}: followRoads must be true or false`);
+			return;
+		}
 		if (!Array.isArray(p.waypoints) || p.waypoints.length > 500) {
 			errors.push(`${at}: waypoints must be an array of at most 500 items`);
 			return;
@@ -123,6 +127,7 @@ export function parseRoute(data: unknown, expectedNumber?: string): ParseResult 
 				number: p.number,
 				name: p.name,
 				color: p.color,
+				...(p.followRoads !== undefined ? { followRoads: p.followRoads } : {}),
 				waypoints
 			}
 		});
@@ -137,9 +142,10 @@ export function parseRoute(data: unknown, expectedNumber?: string): ParseResult 
 			p.kind !== first.kind ||
 			p.number !== first.number ||
 			p.name !== first.name ||
-			p.color !== first.color
+			p.color !== first.color ||
+			(p.followRoads ?? true) !== (first.followRoads ?? true)
 		) {
-			errors.push('kind, number, name and color must be the same on every path');
+			errors.push('kind, number, name, color and followRoads must be the same on every path');
 			break;
 		}
 	}
@@ -180,6 +186,11 @@ export function parseRoute(data: unknown, expectedNumber?: string): ParseResult 
 	if (errors.length > 0) return { ok: false, errors };
 
 	return { ok: true, route: { type: 'FeatureCollection', features } };
+}
+
+/** Whether the route's lines follow roads. They do unless the route says otherwise. */
+export function followsRoads(route: RouteCollection): boolean {
+	return route.features[0].properties.followRoads ?? true;
 }
 
 /** The route-level fields, taken from the first path. */

@@ -24,3 +24,8 @@ vite.config.ts.timestamp-*
 
 # Server-side route data (per-session directories)
 /data
+
+# Valhalla map data and built routing tiles
+/infra/valhalla/data*
+/infra/valhalla/downloads
+/infra/valhalla/build.log
