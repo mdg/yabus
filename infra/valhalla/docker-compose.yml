@@ -1,0 +1,13 @@
+# Local Valhalla routing service. The map in ./data comes from `make routing-update`; see README.md.
+services:
+  valhalla:
+    image: ghcr.io/valhalla/valhalla-scripted:latest
+    container_name: yabus-valhalla
+    ports:
+      # This machine only. The browser reaches it through the app's /api/valhalla/route.
+      - '127.0.0.1:8002:8002'
+    volumes:
+      - ./data:/custom_files
+    environment:
+      # Fewer threads need less memory during the build.
+      server_threads: 4

@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test';
-import { parseRoute } from './route.ts';
+import { followsRoads, parseRoute } from './route.ts';
 import type { PathFeature, Position, RouteCollection } from './types.ts';
 
 const A: Position = [-74.06, 40.73];
@@ -75,6 +75,19 @@ describe('parseRoute', () => {
 	test('rejects route-level fields that differ between paths', () => {
 		const result = parseRoute(route(path(0, [A, M, B]), path(1, [B, X, A], { name: 'Other' })));
 		expect(result.ok).toBe(false);
+	});
+
+	test('keeps straight lines, and follows roads when the route does not say', () => {
+		const straight = parseRoute(route(path(0, [A, B], { followRoads: false })));
+		expect(straight.ok && followsRoads(straight.route)).toBe(false);
+		const older = parseRoute(route(path(0, [A, B])));
+		expect(older.ok && followsRoads(older.route)).toBe(true);
+	});
+
+	test('rejects a followRoads that is not a boolean or differs between paths', () => {
+		expect(parseRoute(route(path(0, [A, B], { followRoads: 'no' as never }))).ok).toBe(false);
+		const mixed = route(path(0, [A, M, B]), path(1, [B, X, A], { followRoads: false }));
+		expect(parseRoute(mixed).ok).toBe(false);
 	});
 
 	test('rejects a number that does not match the expected one', () => {

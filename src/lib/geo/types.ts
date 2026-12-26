@@ -8,6 +8,13 @@ export interface Waypoint {
 	name?: string;
 }
 
+/** The section of a path from one waypoint to the next. */
+export interface Leg {
+	meters: number;
+	/** Driving time without stops or traffic. Missing on a straight section. */
+	seconds?: number;
+}
+
 export interface PathProperties {
 	kind: RouteKind;
 	/** 0 = primary (A to B), 1 = return (B to A). Always 0 for loops. */
@@ -16,7 +23,14 @@ export interface PathProperties {
 	number: string;
 	name: string;
 	color: string;
+	/**
+	 * Whether the line follows roads (the default when missing) or runs straight from waypoint to
+	 * waypoint, for a rail line, say. Read it with `followsRoads`.
+	 */
+	followRoads?: boolean;
 	waypoints: Waypoint[];
+	/** One per section between waypoints, matching the line. Worked out along with the line. */
+	legs?: Leg[];
 }
 
 /** One path of a route: a single line of travel in one direction. */

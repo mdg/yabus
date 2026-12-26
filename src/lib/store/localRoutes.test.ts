@@ -63,6 +63,26 @@ describe('localRoutes', () => {
 		expect(store.get('5')).toBeNull();
 	});
 
+	test('remembers an unfinished line until the route is saved with a finished one', () => {
+		const storage = fakeStorage();
+		const store = createLocalRoutes('demo', storage);
+		store.save(route('1'), true);
+		// A new store, as after a reload.
+		expect(createLocalRoutes('demo', storage).isLinePending('1')).toBe(true);
+		expect(store.isLinePending('2')).toBe(false);
+		expect(store.list()).toEqual(['1']);
+		store.save(route('1'));
+		expect(store.isLinePending('1')).toBe(false);
+	});
+
+	test('forgets an unfinished line when the route is removed', () => {
+		const storage = fakeStorage();
+		const store = createLocalRoutes('demo', storage);
+		store.save(route('1'), true);
+		store.remove('1');
+		expect(storage.map.size).toBe(0);
+	});
+
 	test('reports a storage failure when saving', () => {
 		const storage = fakeStorage();
 		storage.setItem = () => {

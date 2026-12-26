@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { followsRoads } from '#lib/geo/route.ts';
 	import type { RouteCollection, RouteKind } from '#lib/geo/types.ts';
 
 	let {
@@ -7,6 +8,7 @@
 		onname,
 		oncolor,
 		onkind,
+		onfollowroads,
 		onrename
 	}: {
 		route: RouteCollection;
@@ -14,6 +16,7 @@
 		onname: (name: string) => void;
 		oncolor: (color: string) => void;
 		onkind: (kind: RouteKind) => void;
+		onfollowroads: (followRoads: boolean) => void;
 		onrename: (number: string) => void;
 	} = $props();
 
@@ -75,6 +78,20 @@
 			Loop
 		</label>
 	</fieldset>
+
+	<fieldset>
+		<legend>Line</legend>
+		<label class="radio">
+			<input
+				type="checkbox"
+				role="switch"
+				checked={followsRoads(route)}
+				onchange={(e) => onfollowroads(e.currentTarget.checked)}
+			/>
+			Follow roads
+		</label>
+		{#if !followsRoads(route)}<small>Straight lines between waypoints, for rail and so on.</small>{/if}
+	</fieldset>
 </form>
 
 <style>
@@ -125,6 +142,10 @@
 		gap: 6px;
 		font-size: 14px;
 		color: inherit;
+	}
+	small {
+		font-size: 12px;
+		color: #666;
 	}
 	.error {
 		margin: 0;

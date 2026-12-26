@@ -1,4 +1,4 @@
-import type { PathFeature, Position, RouteCollection, Waypoint } from './types.ts';
+import type { Leg, PathFeature, Position, RouteCollection, Waypoint } from './types.ts';
 
 /** File-name safe. Used for route numbers and the file names derived from them. */
 export const SAFE_NAME_RE = /^[A-Za-z0-9][A-Za-z0-9_-]{0,31}$/;
@@ -14,7 +14,7 @@ function isRecord(v: unknown): v is Record<string, unknown> {
 	return typeof v === 'object' && v !== null && !Array.isArray(v);
 }
 
-function isPosition(v: unknown): v is Position {
+export function isPosition(v: unknown): v is Position {
 	return (
 		Array.isArray(v) &&
 		v.length === 2 &&
@@ -25,6 +25,22 @@ function isPosition(v: unknown): v is Position {
 		Math.abs(v[0]) <= 180 &&
 		Math.abs(v[1]) <= 90
 	);
+}
+
+/** The path's legs, or undefined unless there is a sound one for every section. */
+function parseLegs(v: unknown, waypointCount: number): Leg[] | undefined {
+	const amount = (n: unknown): n is number => typeof n === 'number' && Number.isFinite(n) && n >= 0;
+	if (!Array.isArray(v) || v.length === 0 || v.length !== waypointCount - 1) return undefined;
+	const legs: Leg[] = [];
+	for (const leg of v) {
+		if (!isRecord(leg) || !amount(leg.meters)) return undefined;
+		if (leg.seconds !== undefined && !amount(leg.seconds)) return undefined;
+		legs.push({
+			meters: leg.meters,
+			...(leg.seconds !== undefined ? { seconds: leg.seconds } : {})
+		});
+	}
+	return legs;
 }
 
 function samePosition(a: Position, b: Position): boolean {
@@ -92,6 +108,10 @@ export function parseRoute(data: unknown, expectedNumber?: string): ParseResult 
 			errors.push(`${at}: color must look like #rrggbb`);
 			return;
 		}
+		if (p.followRoads !== undefined && typeof p.followRoads !== 'boolean') {
+			errors.push(`${at}: followRoads must be true or false`);
+			return;
+		}
 		if (!Array.isArray(p.waypoints) || p.waypoints.length > 500) {
 			errors.push(`${at}: waypoints must be an array of at most 500 items`);
 			return;
@@ -113,6 +133,8 @@ export function parseRoute(data: unknown, expectedNumber?: string): ParseResult 
 				...(w.name !== undefined ? { name: w.name } : {})
 			});
 		}
+		// Legs only describe the line, and are remade with it, so bad ones are dropped, not refused.
+		const legs = parseLegs(p.legs, waypoints.length);
 		features.push({
 			type: 'Feature',
 			id: f.id,
@@ -123,7 +145,9 @@ export function parseRoute(data: unknown, expectedNumber?: string): ParseResult 
 				number: p.number,
 				name: p.name,
 				color: p.color,
-				waypoints
+				...(p.followRoads !== undefined ? { followRoads: p.followRoads } : {}),
+				waypoints,
+				...(legs ? { legs } : {})
 			}
 		});
 	});
@@ -137,9 +161,10 @@ export function parseRoute(data: unknown, expectedNumber?: string): ParseResult 
 			p.kind !== first.kind ||
 			p.number !== first.number ||
 			p.name !== first.name ||
-			p.color !== first.color
+			p.color !== first.color ||
+			(p.followRoads ?? true) !== (first.followRoads ?? true)
 		) {
-			errors.push('kind, number, name and color must be the same on every path');
+			errors.push('kind, number, name, color and followRoads must be the same on every path');
 			break;
 		}
 	}
@@ -180,6 +205,11 @@ export function parseRoute(data: unknown, expectedNumber?: string): ParseResult 
 	if (errors.length > 0) return { ok: false, errors };
 
 	return { ok: true, route: { type: 'FeatureCollection', features } };
+}
+
+/** Whether the route's lines follow roads. They do unless the route says otherwise. */
+export function followsRoads(route: RouteCollection): boolean {
+	return route.features[0].properties.followRoads ?? true;
 }
 
 /** The route-level fields, taken from the first path. */

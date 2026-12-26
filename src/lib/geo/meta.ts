@@ -6,6 +6,7 @@ export interface MetadataPatch {
 	name?: string;
 	color?: string;
 	kind?: RouteKind;
+	followRoads?: boolean;
 }
 
 /**
@@ -17,7 +18,8 @@ export interface MetadataPatch {
  * - to point-to-point, the closing waypoint is removed.
  * A loop has a single path, so a route with a return path cannot become a loop.
  *
- * Rebuild the geometry afterwards when the kind changed, since the waypoints changed.
+ * Rebuild the geometry afterwards when the kind changed, since the waypoints changed, or when
+ * `followRoads` changed.
  */
 export function applyMetadata(route: RouteCollection, patch: MetadataPatch): RouteCollection {
 	let features = route.features;
@@ -41,6 +43,7 @@ export function applyMetadata(route: RouteCollection, patch: MetadataPatch): Rou
 	if (patch.name !== undefined) fields.name = patch.name;
 	if (patch.color !== undefined) fields.color = patch.color;
 	if (patch.kind !== undefined) fields.kind = patch.kind;
+	if (patch.followRoads !== undefined) fields.followRoads = patch.followRoads;
 
 	return {
 		...route,

@@ -73,9 +73,9 @@ Decisions
                                                Bronx (NY) as its surroundings. No extra
                                                buffer beyond those.
 
-  Valhalla region                              The **union of the county boundaries**
-                                               listed above, as a polygon (not a
-                                               rectangle). See "Local Docker setup".
+  Valhalla region                              All of New Jersey, New York State and
+                                               Pennsylvania. Wider than the target area.
+                                               See "Local Docker setup".
 
   Scale                                        About 10 to 20 routes per user.
 
@@ -161,8 +161,12 @@ features). Each feature has a `LineString` geometry.
     "number": "42",                  // string, since routes can be "42X" or "N3"; unique per user
     "name": "Downtown Loop",
     "color": "#e63946",
+    "followRoads": true,             // optional; false = straight lines between waypoints
     "waypoints": [                   // user-placed points the line is built from
       { "id": "uuid", "coordinates": [lng, lat], "name": "optional" }
+    ],
+    "legs": [                        // optional; one per section between waypoints
+      { "meters": 4494, "seconds": 750 }  // no seconds on a straight section
     ]
   }
 }
@@ -174,8 +178,8 @@ Notes:
     road-snapped path from Valhalla or as straight segments.
 -   Endpoints are derived: the first and last waypoint of the path. They are not stored
     separately.
--   `number`, `name`, `color` and `kind` are route-level fields duplicated onto each path
-    feature, because GeoJSON has no grouping. The app keeps them in sync when editing.
+-   `number`, `name`, `color`, `kind` and `followRoads` are route-level fields duplicated onto
+    each path feature, because GeoJSON has no grouping. The app keeps them in sync when editing.
 -   **The route number is the route's identity** within a user's collection. It is used in
     URLs and file names. It must be file-name safe, for example
     `^[A-Za-z0-9][A-Za-z0-9_-]{0,31}$`.
@@ -385,6 +389,8 @@ Click to add waypoints only. There is no freehand drawing.
 -   **Adding a return path:** a point-to-point route can get a second path. It starts with
     only the two endpoints, reversed (B then A), and the user adds intermediate waypoints.
     Seeding it with the reversed waypoints of path 0 is deferred (see the last section).
+-   **Straight lines:** a route can be switched from following roads (the default) to straight
+    lines between its waypoints, for a rail line, say. Valhalla is not used for those.
 -   A straight-line `Router` is available as a fallback when Valhalla is not running.
 -   **No Terra Draw:** adding (milestone 3), dragging (milestone 5), and inserting,
     selecting and deleting waypoints (milestone 6) all use plain MapLibre events. The app's
@@ -393,6 +399,10 @@ Click to add waypoints only. There is no freehand drawing.
 -   **Insert:** clicking within a few pixels of a path's line inserts a waypoint on the line,
     between the two waypoints around that spot, and selects it. Clicking a waypoint selects
     it, and clicking it again unselects it. Clicking empty map adds a waypoint at the end.
+-   **Distance and time:** the panel shows how far the selected waypoint is from the first one,
+    along the line. The time is Valhalla's driving estimate, without stops or traffic, so
+    straight lines have none. Distances are in miles, with a switch to kilometers that the
+    browser remembers.
 -   **Delete:** the selected waypoint is deleted with the Delete key or the panel button.
     On a loop, deleting the start makes the next waypoint the new start and re-closes the
     loop. When a route has a return path, its endpoints cannot be deleted, because the two
@@ -457,36 +467,24 @@ Routing (Valhalla)
 
 ### Local Docker setup
 
--   Run Valhalla locally in Docker (for example the `gis-ops/docker-valhalla` image, which
+-   Run Valhalla locally in Docker (the `ghcr.io/valhalla/valhalla-scripted` image, which
     builds tiles from `.pbf` files in a mounted folder).
--   **Optimized for the target region.** Do not build tiles for the whole US.
-    1.  Download the Geofabrik extracts for New Jersey and New York State.
-    2.  Clip each to the region polygon with `osmium extract --polygon region.geojson`.
-        The polygon is the union of the seven county boundaries, with no extra margin.
-        Those counties are the buffer around Hudson County.
-        -   Build `region.geojson` with a script in `infra/valhalla/`: download the US
-            Census **TIGER/Line** county boundaries, keep the seven counties by FIPS code,
-            and dissolve them into one polygon.
-        -   Use the full TIGER/Line files, **not** the shoreline-clipped "cartographic
-            boundary" files. TIGER/Line counties include the water out to the state line,
-            so the polygon stays contiguous across the Hudson and East Rivers.
-            Shoreline-clipped polygons would cut off the bridges and tunnels between New
-            Jersey and Manhattan, and between Manhattan and the other boroughs, which
-            would break routing across them.
-        -   `osmium extract` keeps ways that cross the boundary whole by default, so
-            streets at the edge are not truncated.
-    3.  Merge the clipped files into one `.pbf` and mount it into the container.
--   Check in the scripts and a `docker-compose.yml` for this, but not the data or tiles.
-    Keep those in a git-ignored folder.
--   Counties and FIPS codes: Hudson `34017`, Bergen `34003`, Essex `34013` (NJ); New York
-    County (Manhattan) `36061`, Kings County (Brooklyn) `36047`, Queens `36081`, Bronx
-    `36005` (NY).
+-   **Optimized for the target region.** `make routing-update` downloads the Geofabrik
+    extracts for New Jersey, New York State and Pennsylvania, merges them, and builds the
+    tiles.
+    -   Whole states are simpler than the union of the county boundaries that was planned first,
+        and they cannot cut off the bridges and tunnels across the Hudson and East Rivers.
+-   The scripts and `docker-compose.yml` are checked in, but not the data or tiles, which are in
+    git-ignored folders.
 
 ### Router interface
 
 ``` {.ts}
 interface Router {
-  route(waypoints: [number, number][]): Promise<[number, number][]>; // snapped path
+  route(waypoints: [number, number][]): Promise<{
+    coordinates: [number, number][];                 // snapped path
+    legs?: { meters: number; seconds?: number }[];   // one per section between waypoints
+  }>;
 }
 ```
 
@@ -517,9 +515,9 @@ Architecture
       components/
         Map.svelte
         RouteList.svelte
-        RouteEditor.svelte    number / name / color / kind form
+        RouteEditor.svelte    number / name / color / kind / follow roads form
     infra/
-      valhalla/         docker-compose.yml, region boundary script, and extract scripts
+      valhalla/         docker-compose.yml; the root Makefile builds the map
     data/               server-side files (git-ignored)
 
 Milestones
@@ -545,8 +543,8 @@ Milestones
 10. **Read-only route view and Duplicate.**
 11. **Composite view** of all of a user's routes. (Built before milestones 7 and 10.)
 
-Milestones 8 (Valhalla) and 9 (return paths) were moved to "Deferred to later plans" at the
-bottom. The numbers of the milestones are unchanged.
+Milestone 8 (Valhalla) was done after the others. Milestone 9 (return paths) was moved to
+"Deferred to later plans" at the bottom. The numbers of the milestones are unchanged.
 
 Open questions
 --------------
@@ -559,10 +557,6 @@ Deferred to later plans
 These were raised during planning, or moved out of the milestones, and are intentionally not
 part of this plan.
 
--   **Valhalla routing** (was milestone 8). Local Docker setup for the target region (the
-    seven-county polygon), the `/api/valhalla/route` proxy, and the Valhalla `Router` with
-    `bus` costing behind the existing `Router` interface. Until then routes are straight
-    lines between waypoints.
 -   **Return paths** (was milestone 9). Add a second path to a point-to-point route, with
     its endpoints locked to the first path's. The logic that keeps endpoints in sync when
     dragging, and the rule that blocks deleting endpoints once a return path exists, are
