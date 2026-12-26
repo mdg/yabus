@@ -16,17 +16,19 @@
 		deriveGeometry,
 		insertWaypointOnRoute,
 		mergeGeometry,
+		mergeLegs,
 		moveWaypoint,
 		patchGeometry,
 		straightGeometry
 	} from '#lib/geo/edit.ts';
 	import { newRoute } from '#lib/geo/factory.ts';
 	import { createWaypointHistory } from '#lib/geo/history.ts';
+	import { formatDistance, formatDuration, fromFirstWaypoint, routeTotal } from '#lib/geo/legs.ts';
 	import { isClosed } from '#lib/geo/loop.ts';
 	import { applyMetadata, type MetadataPatch } from '#lib/geo/meta.ts';
 	import { followsRoads } from '#lib/geo/route.ts';
 	import { validateRouteNumber } from '#lib/geo/numbering.ts';
-	import type { Position, RouteCollection, RouteKind, WaypointRef } from '#lib/geo/types.ts';
+	import type { Leg, Position, RouteCollection, RouteKind, WaypointRef } from '#lib/geo/types.ts';
 	import { username } from '#lib/identity.ts';
 	import {
 		addRouteLayers,
@@ -39,6 +41,12 @@
 	import { takenRouteNumbers } from '#lib/store/takenNumbers.ts';
 	import { getReplicator } from '#lib/sync/index.ts';
 	import type { SyncStatus } from '#lib/sync/replicator.ts';
+	import {
+		DISTANCE_UNITS,
+		loadDistanceUnit,
+		saveDistanceUnit,
+		type DistanceUnit
+	} from '#lib/units.ts';
 
 	let { routeNumber }: { routeNumber: string } = $props();
 
@@ -54,12 +62,25 @@
 	let message = $state<string | null>(null);
 	let numberError = $state<string | null>(null);
 	let syncStatus = $state<SyncStatus>('idle');
+	let distanceUnit = $state(loadDistanceUnit());
+
+	function setDistanceUnit(unit: DistanceUnit) {
+		distanceUnit = unit;
+		saveDistanceUnit(unit);
+	}
+
+	/** `4.2 mi, 19 min`, or only the distance when the time is not known. */
+	function distanceAndTime({ meters, seconds }: Leg): string {
+		const distance = formatDistance(meters, distanceUnit);
+		return seconds === undefined ? distance : `${distance}, ${formatDuration(seconds)}`;
+	}
 
 	// Follow the replicator's status. The returned function unsubscribes when the view goes away.
 	$effect(() => replicator.subscribe((s) => (syncStatus = s)));
 
 	const meta = $derived(route.features[0].properties);
 	const waypointCount = $derived(meta.waypoints.length);
+	const total = $derived(routeTotal(route));
 
 	// The selected waypoint, if any. It is dropped automatically once it no longer exists (after
 	// a delete, a cancelled drag, or a kind change).
@@ -73,6 +94,8 @@
 			ref: selected,
 			/** Its place along its path, counting from 1. */
 			number: index + 1,
+			/** How far it is from its path's first waypoint, if known. */
+			fromFirst: fromFirstWaypoint(route.features[selected.path], index),
 			canDelete: canDeleteWaypoint(route, selected.path, selected.id)
 		};
 	});
@@ -127,7 +150,9 @@
 		}
 		const seq = latest;
 		const controller = (rebuild = new AbortController());
-		persist(next);
+		// The old line stays until the new one is ready, but its distances must not.
+		route = mergeLegs(next, patchGeometry(settled, next));
+		persist(route);
 		inflight = (async () => {
 			let derived: RouteCollection;
 			let problem: string | null = null;
@@ -462,6 +487,20 @@
 				<ArrowUUpRightIcon size={16} aria-hidden="true" />
 			</button>
 		</div>
+		{#if total}
+			<div class="total">
+				<span>{distanceAndTime(total)} total</span>
+				<div class="units" role="group" aria-label="Distance unit">
+					{#each DISTANCE_UNITS as unit (unit)}
+						<button
+							type="button"
+							aria-pressed={unit === distanceUnit}
+							onclick={() => setDistanceUnit(unit)}>{unit}</button
+						>
+					{/each}
+				</div>
+			</div>
+		{/if}
 		{#if selection}
 			<div class="selection">
 				<strong>Waypoint {selection.number} selected</strong>
@@ -474,6 +513,9 @@
 				>
 					<TrashIcon size={16} aria-hidden="true" />
 				</button>
+				{#if selection.fromFirst}
+					<span class="from-first">{distanceAndTime(selection.fromFirst)} from start</span>
+				{/if}
 				{#if !selection.canDelete}
 					<small>Endpoints can't be deleted while the route has a return path.</small>
 				{/if}
@@ -582,6 +624,42 @@
 		color: #888;
 		border-color: #ccc;
 		cursor: default;
+	}
+	.from-first {
+		grid-column: 1 / -1;
+	}
+	.total {
+		display: flex;
+		align-items: center;
+		justify-content: space-between;
+		gap: 4px;
+		margin: 4px 0;
+	}
+	.total span {
+		font-weight: 600; /* like the waypoint count */
+	}
+	.units {
+		display: flex;
+		flex-shrink: 0;
+		overflow: hidden;
+		border: 1px solid #aaa;
+		border-radius: 5px;
+	}
+	.units button {
+		padding: 1px 6px;
+		border: 0;
+		background: #fff;
+		color: #555;
+		cursor: pointer;
+		font: inherit;
+		font-size: 12px;
+	}
+	.units button[aria-pressed='true'] {
+		background: #555;
+		color: #fff;
+	}
+	.units button:focus-visible {
+		outline-offset: -2px; /* the rounded frame would cut off an outer outline */
 	}
 	.selection small {
 		grid-column: 1 / -1;

@@ -1,6 +1,7 @@
 import type { Router } from '#lib/routing/router.ts';
+import { straightLeg } from './legs.ts';
 import { closeLoop, isClosed, openLoop } from './loop.ts';
-import type { PathFeature, Position, RouteCollection, Waypoint } from './types.ts';
+import type { Leg, PathFeature, Position, RouteCollection, Waypoint } from './types.ts';
 
 /** About 0.1 m. Keeps stored coordinates tidy. */
 const round6 = (n: number) => Math.round(n * 1e6) / 1e6;
@@ -39,9 +40,18 @@ export function appendWaypoint(
 const waypointPositions = (f: PathFeature): Position[] =>
 	f.properties.waypoints.map((w) => w.coordinates);
 
-function withCoordinates(f: PathFeature, coordinates: Position[]): PathFeature {
-	return { ...f, geometry: { type: 'LineString', coordinates } };
+/** Replaces a path's line and its legs, which always go together. */
+function withLine(f: PathFeature, coordinates: Position[], legs?: Leg[]): PathFeature {
+	const { legs: _old, ...properties } = f.properties;
+	return {
+		...f,
+		geometry: { type: 'LineString', coordinates },
+		properties: legs && legs.length > 0 ? { ...properties, legs } : properties
+	};
 }
+
+const straightLegs = (waypoints: Position[]): Leg[] =>
+	waypoints.slice(1).map((p, i) => straightLeg(waypoints[i], p));
 
 /** Rebuilds every path's line from its waypoints using the router. Needs 2+ waypoints per path. */
 export async function deriveGeometry(
@@ -52,7 +62,9 @@ export async function deriveGeometry(
 	const features = await Promise.all(
 		route.features.map(async (f) => {
 			const waypoints = waypointPositions(f);
-			return withCoordinates(f, waypoints.length >= 2 ? await router.route(waypoints, signal) : []);
+			if (waypoints.length < 2) return withLine(f, []);
+			const { coordinates, legs } = await router.route(waypoints, signal);
+			return withLine(f, coordinates, legs);
 		})
 	);
 	return { ...route, features };
@@ -64,13 +76,14 @@ export function straightGeometry(route: RouteCollection): RouteCollection {
 		...route,
 		features: route.features.map((f) => {
 			const waypoints = waypointPositions(f);
-			return withCoordinates(f, waypoints.length >= 2 ? waypoints : []);
+			if (waypoints.length < 2) return withLine(f, []);
+			return withLine(f, waypoints, straightLegs(waypoints));
 		})
 	};
 }
 
 /**
- * Puts the geometry from `derived` onto `current`, matching paths by id, and keeps everything
+ * Puts the geometry and legs from `derived` onto `current`, matching paths by id, and keeps everything
  * else in `current`. Used when an async rebuild finishes after other edits (a new name, a new
  * color) happened, so those edits are not overwritten by the older snapshot.
  */
@@ -79,7 +92,18 @@ export function mergeGeometry(current: RouteCollection, derived: RouteCollection
 		...current,
 		features: current.features.map((f) => {
 			const match = derived.features.find((d) => d.id === f.id);
-			return match ? { ...f, geometry: match.geometry } : f;
+			return match ? withLine(f, match.geometry.coordinates, match.properties.legs) : f;
+		})
+	};
+}
+
+/** Like `mergeGeometry`, but takes only the legs and leaves the line as it is. */
+export function mergeLegs(current: RouteCollection, derived: RouteCollection): RouteCollection {
+	return {
+		...current,
+		features: current.features.map((f) => {
+			const match = derived.features.find((d) => d.id === f.id);
+			return match ? withLine(f, f.geometry.coordinates, match.properties.legs) : f;
 		})
 	};
 }
@@ -204,7 +228,7 @@ function waypointLineIndexes(feature: PathFeature): number[] {
 /**
  * Rebuilds the lines without the router, from what is already known. Sections between two
  * waypoints that `previous` also had next to each other keep their line; the others become
- * straight. Used while dragging and when routing fails, so that neither throws away the roads
+ * straight, and so do the legs. Used while dragging and when routing fails, so that neither throws away the roads
  * of the rest of the route.
  *
  * `previous` must have lines that match its waypoints.
@@ -215,30 +239,34 @@ export function patchGeometry(previous: RouteCollection, next: RouteCollection):
 		...next,
 		features: next.features.map((f) => {
 			const waypoints = waypointPositions(f);
-			if (waypoints.length < 2) return withCoordinates(f, []);
+			if (waypoints.length < 2) return withLine(f, []);
 
-			const known = new Map<string, Position[]>();
+			const known = new Map<string, { line: Position[]; leg?: Leg }>();
 			const old = previous.features.find((p) => p.id === f.id);
 			if (old && old.geometry.coordinates.length >= 2) {
 				const from = waypointPositions(old);
 				const at = waypointLineIndexes(old);
 				for (let i = 1; i < from.length; i++) {
-					known.set(
-						key(from[i - 1], from[i]),
-						old.geometry.coordinates.slice(at[i - 1], at[i] + 1)
-					);
+					known.set(key(from[i - 1], from[i]), {
+						line: old.geometry.coordinates.slice(at[i - 1], at[i] + 1),
+						leg: old.properties.legs?.[i - 1]
+					});
 				}
 			}
 
 			const line: Position[] = [];
+			const legs: (Leg | undefined)[] = [];
 			for (let i = 1; i < waypoints.length; i++) {
 				const [a, b] = [waypoints[i - 1], waypoints[i]];
-				for (const p of known.get(key(a, b)) ?? [a, b]) {
+				const section = known.get(key(a, b)) ?? { line: [a, b], leg: straightLeg(a, b) };
+				legs.push(section.leg);
+				for (const p of section.line) {
 					const end = line[line.length - 1];
 					if (!end || end[0] !== p[0] || end[1] !== p[1]) line.push(p);
 				}
 			}
-			return withCoordinates(f, line);
+			// A route saved before legs were recorded has none for the sections it keeps.
+			return withLine(f, line, legs.every((leg) => leg !== undefined) ? legs : undefined);
 		})
 	};
 }

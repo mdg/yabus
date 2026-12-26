@@ -164,6 +164,9 @@ features). Each feature has a `LineString` geometry.
     "followRoads": true,             // optional; false = straight lines between waypoints
     "waypoints": [                   // user-placed points the line is built from
       { "id": "uuid", "coordinates": [lng, lat], "name": "optional" }
+    ],
+    "legs": [                        // optional; one per section between waypoints
+      { "meters": 4494, "seconds": 750 }  // no seconds on a straight section
     ]
   }
 }
@@ -396,6 +399,10 @@ Click to add waypoints only. There is no freehand drawing.
 -   **Insert:** clicking within a few pixels of a path's line inserts a waypoint on the line,
     between the two waypoints around that spot, and selects it. Clicking a waypoint selects
     it, and clicking it again unselects it. Clicking empty map adds a waypoint at the end.
+-   **Distance and time:** the panel shows the length of the whole route, and how far the selected
+    waypoint is from the first one along the line. The time is Valhalla's driving estimate, without stops or traffic, so
+    straight lines have none. Distances are in miles, with a switch to kilometers that the
+    browser remembers.
 -   **Delete:** the selected waypoint is deleted with the Delete key or the panel button.
     On a loop, deleting the start makes the next waypoint the new start and re-closes the
     loop. When a route has a return path, its endpoints cannot be deleted, because the two
@@ -474,7 +481,10 @@ Routing (Valhalla)
 
 ``` {.ts}
 interface Router {
-  route(waypoints: [number, number][]): Promise<[number, number][]>; // snapped path
+  route(waypoints: [number, number][]): Promise<{
+    coordinates: [number, number][];                 // snapped path
+    legs?: { meters: number; seconds?: number }[];   // one per section between waypoints
+  }>;
 }
 ```
 

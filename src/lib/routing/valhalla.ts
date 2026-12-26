@@ -1,5 +1,5 @@
 import type { Position } from '#lib/geo/types.ts';
-import { RoutingError, type Router } from './router.ts';
+import { RoutingError, type RoutedLine, type Router } from './router.ts';
 
 type Fetch = (url: string, init: RequestInit) => Promise<Response>;
 
@@ -7,9 +7,9 @@ type Fetch = (url: string, init: RequestInit) => Promise<Response>;
 export class ValhallaRouter implements Router {
 	constructor(private fetchFn: Fetch = (url, init) => fetch(url, init)) {}
 
-	async route(waypoints: Position[], signal?: AbortSignal): Promise<Position[]> {
+	async route(waypoints: Position[], signal?: AbortSignal): Promise<RoutedLine> {
 		let res: Response;
-		let data: { coordinates?: Position[]; message?: string } | null;
+		let data: { coordinates?: Position[]; legs?: RoutedLine['legs']; message?: string } | null;
 		try {
 			res = await this.fetchFn('/api/valhalla/route', {
 				method: 'POST',
@@ -24,6 +24,6 @@ export class ValhallaRouter implements Router {
 		if (!res.ok || !Array.isArray(data?.coordinates)) {
 			throw new RoutingError(data?.message ?? 'The routing service is not available.');
 		}
-		return data.coordinates;
+		return { coordinates: data.coordinates, legs: data.legs };
 	}
 }
