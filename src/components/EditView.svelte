@@ -63,11 +63,15 @@
 	let selected = $state.raw<WaypointRef | null>(null);
 	const selection = $derived.by(() => {
 		if (!selected) return null;
-		const exists = route.features[selected.path]?.properties.waypoints.some(
-			(w) => w.id === selected!.id
-		);
-		if (!exists) return null;
-		return { ref: selected, canDelete: canDeleteWaypoint(route, selected.path, selected.id) };
+		const waypoints = route.features[selected.path]?.properties.waypoints ?? [];
+		const index = waypoints.findIndex((w) => w.id === selected!.id);
+		if (index === -1) return null;
+		return {
+			ref: selected,
+			/** Its place along its path, counting from 1. */
+			number: index + 1,
+			canDelete: canDeleteWaypoint(route, selected.path, selected.id)
+		};
 	});
 
 	// Keep the map in step with the route and the selection.
@@ -144,14 +148,19 @@
 
 	const addWaypoint = (position: Position) => editWaypoints(appendWaypoint(route, position));
 
-	/** On a closed loop the closing waypoint is the start's twin, so selecting either selects the start. */
-	function select(path: number, id: string) {
+	/**
+	 * Selects a waypoint, and tells whether it was selected already. On a closed loop the closing
+	 * waypoint is the start's twin, so selecting either selects the start.
+	 */
+	function select(path: number, id: string): boolean {
+		const before = selection?.ref;
 		const waypoints = route.features[path]?.properties.waypoints ?? [];
 		const isLoop = route.features[path]?.properties.kind === 'loop';
 		if (isLoop && isClosed(waypoints) && waypoints[waypoints.length - 1].id === id) {
 			id = waypoints[0].id;
 		}
 		selected = { path, id };
+		return before?.path === path && before.id === id;
 	}
 
 	function deleteSelected() {
@@ -227,10 +236,13 @@
 		id: string;
 		start: RouteCollection; // the route as it was when the drag began, for cancelling
 		moved: boolean;
+		wasSelected: boolean; // before the press, so a plain click unselects it
+		touch: boolean;
 		origin: { x: number; y: number };
 	}
 	let drag: Drag | null = null;
 	let ignoreClickUntil = 0;
+	let ignoreMouseUntil = 0;
 
 	type PointerEventLike = { point: { x: number; y: number }; lngLat: { lng: number; lat: number } };
 
@@ -265,7 +277,10 @@
 			const d = drag;
 			drag = null;
 			finish();
+			// After a tap, browsers also send a mouse press. It must not count as a second tap.
+			if (d.touch) ignoreMouseUntil = performance.now() + 300;
 			if (d.moved) editWaypoints(route, d.start); // save, and rebuild the line with the router
+			else if (d.wasSelected) selected = null;
 		}
 
 		function onKey(e: KeyboardEvent) {
@@ -276,17 +291,22 @@
 			route = d.start; // cancel: put everything back
 		}
 
-		const begin = (e: MapLayerMouseEvent | MapLayerTouchEvent) => {
+		const begin = (e: MapLayerMouseEvent | MapLayerTouchEvent, touch: boolean) => {
 			const feature = e.features?.[0];
 			if (!feature) return;
 			e.preventDefault(); // stops the map from panning
 			latest++; // a line rebuild still in flight must not fight the drag
-			select(Number(feature.properties.path), String(feature.properties.id));
+			const wasSelected = select(
+				Number(feature.properties.path),
+				String(feature.properties.id)
+			);
 			drag = {
 				path: Number(feature.properties.path),
 				id: String(feature.properties.id),
 				start: route,
 				moved: false,
+				wasSelected,
+				touch,
 				origin: { x: e.point.x, y: e.point.y }
 			};
 			canvas.style.cursor = 'grabbing';
@@ -297,9 +317,11 @@
 			window.addEventListener('keydown', onKey);
 		};
 
-		m.on('mousedown', WAYPOINT_LAYER, begin);
+		m.on('mousedown', WAYPOINT_LAYER, (e) => {
+			if (performance.now() >= ignoreMouseUntil) begin(e, false);
+		});
 		m.on('touchstart', WAYPOINT_LAYER, (e) => {
-			if (e.points.length === 1) begin(e);
+			if (e.points.length === 1) begin(e, true);
 		});
 		m.on('mouseenter', WAYPOINT_LAYER, () => {
 			if (!drag) canvas.style.cursor = 'grab';
@@ -316,10 +338,12 @@
 				[x + r, y + r]
 			];
 
-			// 1. On a waypoint: select it (never add a second one on top of it).
+			// 1. On a waypoint: select it, or unselect it if it was selected (never add a second one
+			// on top of it). Presses right on the marker are handled by the drag code above.
 			const onWaypoint = m.queryRenderedFeatures(around(8), { layers: [WAYPOINT_LAYER] })[0];
 			if (onWaypoint) {
-				select(Number(onWaypoint.properties.path), String(onWaypoint.properties.id));
+				const { path, id } = onWaypoint.properties;
+				if (select(Number(path), String(id))) selected = null;
 				return;
 			}
 
@@ -390,9 +414,15 @@
 		</div>
 		{#if selection}
 			<div class="selection">
-				<strong>Waypoint selected</strong>
-				<button type="button" onclick={deleteSelected} disabled={!selection.canDelete}>
-					<TrashIcon size={16} aria-hidden="true" />Delete waypoint
+				<strong>Waypoint {selection.number} selected</strong>
+				<button
+					type="button"
+					onclick={deleteSelected}
+					disabled={!selection.canDelete}
+					aria-label="Delete waypoint"
+					title="Delete waypoint"
+				>
+					<TrashIcon size={16} aria-hidden="true" />
 				</button>
 				{#if !selection.canDelete}
 					<small>Endpoints can't be deleted while the route has a return path.</small>
@@ -401,7 +431,7 @@
 		{/if}
 		<p class="hint">
 			Click the map to add a waypoint{meta.kind === 'loop' ? ' (the loop closes automatically)' : ''}.
-			Click the line to insert one. Click a waypoint to select it; Delete removes it. Drag a
+			Click the line to insert one. Click a waypoint to select or unselect it; Delete removes it. Drag a
 			waypoint to move it (Esc cancels). Ctrl/⌘+Z undoes a waypoint change; add Shift to redo.
 		</p>
 		{#if message}<p class="error" role="alert">{message}</p>{/if}
@@ -481,20 +511,17 @@
 	}
 	.selection {
 		display: grid;
+		grid-template-columns: 1fr auto; /* the text, then the delete button at the right edge */
+		align-items: center;
 		gap: 4px;
 		margin: 6px 0;
 		padding: 8px;
 		border-radius: 6px;
 		background: #fff8d6;
-		justify-items: start;
 	}
 	.selection button {
 		display: flex;
-		align-items: center;
-		gap: 6px;
-		font: inherit;
-		font-size: 13px;
-		padding: 4px 10px;
+		padding: 4px;
 		border: 1px solid #c7a600;
 		border-radius: 5px;
 		background: #fff;
@@ -507,6 +534,7 @@
 		cursor: default;
 	}
 	.selection small {
+		grid-column: 1 / -1;
 		color: #666;
 	}
 	.error {

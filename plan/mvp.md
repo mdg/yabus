@@ -392,7 +392,7 @@ Click to add waypoints only. There is no freehand drawing.
     library that owns its own geometry would only get in the way.
 -   **Insert:** clicking within a few pixels of a path's line inserts a waypoint on the line,
     between the two waypoints around that spot, and selects it. Clicking a waypoint selects
-    it. Clicking empty map adds a waypoint at the end.
+    it, and clicking it again unselects it. Clicking empty map adds a waypoint at the end.
 -   **Delete:** the selected waypoint is deleted with the Delete key or the panel button.
     On a loop, deleting the start makes the next waypoint the new start and re-closes the
     loop. When a route has a return path, its endpoints cannot be deleted, because the two
