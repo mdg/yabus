@@ -22,6 +22,12 @@ const line = (r: RouteCollection) => r.features[0].geometry.coordinates;
 const idOf = (r: RouteCollection, i: number) => r.features[0].properties.waypoints[i].id;
 
 const routed = withLine(drawn(A, B, C, D), [A, ab, B, bc, C, cd, D]);
+const LEGS = [1, 2, 3].map((n) => ({ meters: n * 10_000, seconds: n * 600 }));
+const withLegs: RouteCollection = {
+	...routed,
+	features: routed.features.map((f) => ({ ...f, properties: { ...f.properties, legs: LEGS } }))
+};
+const legs = (r: RouteCollection) => r.features[0].properties.legs;
 
 describe('patchGeometry', () => {
 	test('moving a waypoint only straightens the sections next to it', () => {
@@ -38,6 +44,20 @@ describe('patchGeometry', () => {
 
 	test('an unchanged route keeps its line', () => {
 		expect(line(patchGeometry(routed, routed))).toEqual(line(routed));
+	});
+
+	test('sections that keep their line keep their leg; straight ones have no time', () => {
+		expect(legs(patchGeometry(withLegs, withLegs))).toEqual(LEGS);
+		const moved = legs(patchGeometry(withLegs, moveWaypoint(withLegs, 0, idOf(withLegs, 2), M)))!;
+		expect(moved).toHaveLength(3);
+		expect(moved[0]).toEqual(LEGS[0]);
+		expect(moved[1]).toEqual({ meters: expect.any(Number) });
+		expect(moved[2]).toEqual({ meters: expect.any(Number) });
+	});
+
+	test('a route saved without legs gets none, unless every section is new', () => {
+		expect(legs(patchGeometry(routed, appendWaypoint(routed, M)))).toBeUndefined();
+		expect(legs(patchGeometry(newRoute('1'), drawn(A, B)))).toHaveLength(1);
 	});
 
 	test('with nothing known the sections are straight, and one waypoint has no line', () => {

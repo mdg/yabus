@@ -16,12 +16,14 @@
 		deriveGeometry,
 		insertWaypointOnRoute,
 		mergeGeometry,
+		mergeLegs,
 		moveWaypoint,
 		patchGeometry,
 		straightGeometry
 	} from '#lib/geo/edit.ts';
 	import { newRoute } from '#lib/geo/factory.ts';
 	import { createWaypointHistory } from '#lib/geo/history.ts';
+	import { formatDistance, formatDuration, fromFirstWaypoint } from '#lib/geo/legs.ts';
 	import { isClosed } from '#lib/geo/loop.ts';
 	import { applyMetadata, type MetadataPatch } from '#lib/geo/meta.ts';
 	import { followsRoads } from '#lib/geo/route.ts';
@@ -39,6 +41,12 @@
 	import { takenRouteNumbers } from '#lib/store/takenNumbers.ts';
 	import { getReplicator } from '#lib/sync/index.ts';
 	import type { SyncStatus } from '#lib/sync/replicator.ts';
+	import {
+		DISTANCE_UNITS,
+		loadDistanceUnit,
+		saveDistanceUnit,
+		type DistanceUnit
+	} from '#lib/units.ts';
 
 	let { routeNumber }: { routeNumber: string } = $props();
 
@@ -54,6 +62,12 @@
 	let message = $state<string | null>(null);
 	let numberError = $state<string | null>(null);
 	let syncStatus = $state<SyncStatus>('idle');
+	let distanceUnit = $state(loadDistanceUnit());
+
+	function setDistanceUnit(unit: DistanceUnit) {
+		distanceUnit = unit;
+		saveDistanceUnit(unit);
+	}
 
 	// Follow the replicator's status. The returned function unsubscribes when the view goes away.
 	$effect(() => replicator.subscribe((s) => (syncStatus = s)));
@@ -73,6 +87,8 @@
 			ref: selected,
 			/** Its place along its path, counting from 1. */
 			number: index + 1,
+			/** How far it is from its path's first waypoint, if known. */
+			fromFirst: fromFirstWaypoint(route.features[selected.path], index),
 			canDelete: canDeleteWaypoint(route, selected.path, selected.id)
 		};
 	});
@@ -127,7 +143,9 @@
 		}
 		const seq = latest;
 		const controller = (rebuild = new AbortController());
-		persist(next);
+		// The old line stays until the new one is ready, but its distances must not.
+		route = mergeLegs(next, patchGeometry(settled, next));
+		persist(route);
 		inflight = (async () => {
 			let derived: RouteCollection;
 			let problem: string | null = null;
@@ -474,6 +492,25 @@
 				>
 					<TrashIcon size={16} aria-hidden="true" />
 				</button>
+				{#if selection.fromFirst}
+					<div class="from-first">
+						<span>
+							{formatDistance(selection.fromFirst.meters, distanceUnit)}{selection.fromFirst
+								.seconds === undefined
+								? ''
+								: `, ${formatDuration(selection.fromFirst.seconds)}`} from start
+						</span>
+						<div class="units" role="group" aria-label="Distance unit">
+							{#each DISTANCE_UNITS as unit (unit)}
+								<button
+									type="button"
+									aria-pressed={unit === distanceUnit}
+									onclick={() => setDistanceUnit(unit)}>{unit}</button
+								>
+							{/each}
+						</div>
+					</div>
+				{/if}
 				{#if !selection.canDelete}
 					<small>Endpoints can't be deleted while the route has a return path.</small>
 				{/if}
@@ -582,6 +619,36 @@
 		color: #888;
 		border-color: #ccc;
 		cursor: default;
+	}
+	.from-first {
+		grid-column: 1 / -1;
+		display: flex;
+		align-items: center;
+		justify-content: space-between;
+		gap: 4px;
+		font-size: 13px;
+	}
+	.units {
+		display: flex;
+		flex-shrink: 0;
+		overflow: hidden;
+		border: 1px solid #c7a600;
+		border-radius: 5px;
+	}
+	.units button {
+		padding: 1px 4px;
+		border: 0;
+		border-radius: 0;
+		color: #555;
+		font: inherit;
+		font-size: 12px;
+	}
+	.units button[aria-pressed='true'] {
+		background: #c7a600;
+		color: #000;
+	}
+	.units button:focus-visible {
+		outline-offset: -2px; /* the rounded frame would cut off an outer outline */
 	}
 	.selection small {
 		grid-column: 1 / -1;

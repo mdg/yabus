@@ -64,13 +64,27 @@ describe('routeBus', () => {
 		});
 		expect(sent.url).toEndWith('/route');
 		expect(sent.body.costing).toBe('bus');
-		expect(sent.body.locations.map((l: any) => l.type)).toEqual(['break', 'through', 'break']);
+		expect(sent.body.locations.map((l: any) => l.type)).toEqual(['break', 'break_through', 'break']);
 		expect(sent.body.locations[0]).toMatchObject({ lon: A[0], lat: A[1] });
 	});
 
 	test('decodes the line and joins legs without repeating the shared position', async () => {
 		const legs = [{ shape: encode([A, B]) }, { shape: encode([B, C]) }];
-		expect(await routeBus([A, C], { fetchFn: answer({ trip: { legs } }) })).toEqual([A, B, C]);
+		const { coordinates } = await routeBus([A, B, C], { fetchFn: answer({ trip: { legs } }) });
+		expect(coordinates).toEqual([A, B, C]);
+	});
+
+	test('gives the distance and time of each section, or none if any is missing', async () => {
+		const first = { shape: encode([A, B]), summary: { length: 4.494, time: 749.683 } };
+		const second = { shape: encode([B, C]), summary: { length: 2.21, time: 411.924 } };
+		const legsOf = async (legs: unknown[]) =>
+			(await routeBus([A, B, C], { fetchFn: answer({ trip: { legs } }) })).legs;
+		expect(await legsOf([first, second])).toEqual([
+			{ meters: 4494, seconds: 750 },
+			{ meters: 2210, seconds: 412 }
+		]);
+		expect(await legsOf([first, { shape: second.shape }])).toBeUndefined();
+		expect(await legsOf([first])).toBeUndefined();
 	});
 
 	test('no road and no path are the caller\'s problem (422)', async () => {

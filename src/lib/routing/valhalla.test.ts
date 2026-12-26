@@ -5,10 +5,12 @@ import { ValhallaRouter } from './valhalla.ts';
 
 const LINE: Position[] = [[-74.1, 40.7], [-74.15, 40.75], [-74.2, 40.8]];
 
+const LEGS = [{ meters: 1200, seconds: 90 }];
+
 describe('ValhallaRouter', () => {
-	test('returns the line from the server', async () => {
-		const router = new ValhallaRouter(async () => Response.json({ coordinates: LINE }));
-		expect(await router.route([LINE[0], LINE[2]])).toEqual(LINE);
+	test('returns the line and legs from the server', async () => {
+		const router = new ValhallaRouter(async () => Response.json({ coordinates: LINE, legs: LEGS }));
+		expect(await router.route([LINE[0], LINE[2]])).toEqual({ coordinates: LINE, legs: LEGS });
 	});
 
 	test('passes on the reason the server gives', async () => {

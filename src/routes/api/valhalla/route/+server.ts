@@ -10,7 +10,8 @@ const limiter = createRateLimiter({ limit: 240, windowMs: 60_000 });
 
 /**
  * The best bus route through some waypoints: `POST { "waypoints": [[lng, lat], ...] }` responds
- * with `{ "coordinates": [[lng, lat], ...] }`. Needs no token: it reads and writes no user data.
+ * with `{ "coordinates": [[lng, lat], ...], "legs": [{ "meters", "seconds" }, ...] }`, with one leg
+ * per section between waypoints. Needs no token: it reads and writes no user data.
  */
 export const POST: RequestHandler = async ({ request, getClientAddress }) => {
 	try {
@@ -23,8 +24,8 @@ export const POST: RequestHandler = async ({ request, getClientAddress }) => {
 		limiter.hit(key);
 
 		const waypoints = parseWaypoints(await readJsonBody(request, 16_384));
-		const coordinates = await routeBus(waypoints, { signal: request.signal });
-		return json({ coordinates }, { headers: { 'cache-control': 'no-store' } });
+		const line = await routeBus(waypoints, { signal: request.signal });
+		return json(line, { headers: { 'cache-control': 'no-store' } });
 	} catch (e) {
 		return toResponse(e);
 	}

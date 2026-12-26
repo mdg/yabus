@@ -58,7 +58,7 @@ describe('deriveGeometry', () => {
 	});
 
 	test('uses whatever line the router returns', async () => {
-		const router: Router = { route: async (w) => [w[0], [-74.15, 40.75], w[w.length - 1]] };
+		const router: Router = { route: async (w) => ({ coordinates: [w[0], [-74.15, 40.75], w[w.length - 1]] }) };
 		let r = appendWaypoint(newRoute('1'), [-74.1, 40.7]);
 		r = appendWaypoint(r, [-74.2, 40.8]);
 		const out = await deriveGeometry(r, router);
